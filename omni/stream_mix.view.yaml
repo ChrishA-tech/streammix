@@ -1,0 +1,26 @@
+schema: STREAMMIX
+table_name: STREAM_MIX
+dimensions:
+  scenario:
+    sql: ${TABLE}.SCENARIO
+  period:
+    sql: ${TABLE}.WEEK
+  closing_paid:
+    sql: ${TABLE}.CLOSING
+  starts:
+    sql: ${TABLE}.STARTS
+  predicted:
+    sql: ${TABLE}.PREDICTED
+  error:
+    sql: ${TABLE}.RESIDUAL
+measures:
+  gross_starts:
+    aggregate_type: sum
+    sql: ${stream_mix.starts}
+  weekly_churn:
+    sql: SUM(${TABLE}.CANCELS) / NULLIF(SUM(${TABLE}.OPENING), 0)
+  mae:
+    aggregate_type: average
+    sql: ABS(${stream_mix.error})
+  blended_cac:
+    sql: SUM(${TABLE}.SEARCH + ${TABLE}.SOCIAL + ${TABLE}.AUDIO) / NULLIF(SUM(${TABLE}.STARTS), 0)

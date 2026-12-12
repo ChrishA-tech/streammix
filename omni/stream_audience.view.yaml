@@ -1,0 +1,11 @@
+schema: STREAMMIX
+table_name: STREAM_AUDIENCE
+dimensions:
+  observed_at:
+    sql: ${TABLE}.OBSERVED_AT
+  station:
+    sql: ${TABLE}.STATION
+measures:
+  concurrent_listeners:
+    aggregate_type: sum
+    sql: ${TABLE}.LISTENERS
