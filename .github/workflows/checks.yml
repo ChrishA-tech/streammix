@@ -30,7 +30,18 @@ jobs:
           git ls-files -z '*.py' | xargs -0 -r python -m py_compile
           python -m pytest -q
           python model.py
-          git diff --exit-code -- reports/metrics.json
+          python - <<'PYTHON'
+          import json, math, subprocess
+          from pathlib import Path
+          expected = json.loads(subprocess.check_output(['git', 'show', 'HEAD:reports/metrics.json']))
+          actual = json.loads(Path('reports/metrics.json').read_text())
+          assert actual.keys() == expected.keys()
+          for key, value in expected.items():
+              if isinstance(value, float):
+                  assert math.isclose(actual[key], value, rel_tol=1e-12, abs_tol=1e-12), key
+              else:
+                  assert actual[key] == value, key
+          PYTHON
 
   deliver:
     name: Package checked source
