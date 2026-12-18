@@ -60,3 +60,104 @@ A single validation window initially chose zero carryover. After inspecting that
 | Warehouse failure | DML rolls back on error. Check role, schema and warehouse, then rerun. Initial DDL may persist. |
 
 Tests exercise local storage, malformed feeds, bounded retries, ledger checks, model leakage and mocked rollback. Snowflake execution and Omni rendering require tenant access.
+
+## Data source and retrieval
+
+This project deliberately keeps two data sources separate, because they cannot
+be joined.
+
+- Live audience counts come from the public
+  [SomaFM channel feed](https://somafm.com/channels.json), fetched by
+  `audience.py` with a 12 second timeout. The snapshot stamp is the feed
+  response HTTP Date, truncated to the minute in UTC, and counts are stored in
+  `stream.sqlite`, one immutable snapshot per source minute.
+  `reports/audience.csv` is a historical sample retrieved on
+  12 December 2026 at 20:40 UTC (8,254 concurrent listeners across
+  51 channels); it is not a current reading. Run `python audience.py` for a
+  fresh retrieval, or `python audience.py --watch` to poll every five minutes
+  while the process runs. There is no continuous hosting.
+- The subscription series is synthetic. `demo` in `model.py` generates a
+  fictional service with 156 weekly observations from a fixed seed (42), so the
+  committed `reports/holdout.csv` and `reports/metrics.json` are simulation
+  outputs, clearly not measured subscribers. To use real data, supply your own
+  aggregate weekly CSV as described under "Replace the simulation"; exports go
+  to the gitignored `private/` folder and the dashboard always uses the demo.
+
+Public stream counts have no subscriber identifiers or spend history. Never
+sum listeners across time, and never infer paid conversions from them.
+
+## Error handling
+
+The "Failure handling" table above is the summary. In code terms:
+
+- Feed parsing rejects a missing or empty channel list, invalid or duplicate
+  station identifiers, and listener counts that are not plain non-negative
+  integers. A stale or future HTTP Date (outside -60 to +600 seconds) rejects
+  the batch. A station disappearing from the feed can still pass validation,
+  so compare coverage against prior samples.
+- Fetch retries timeouts, 408, 429 and selected 5xx responses up to four
+  attempts with 1, 2 and 4 second backoff; other HTTP errors raise at once.
+  Watch mode logs a failed cycle and keeps polling; a single run re-raises.
+- Snapshot storage is transactional and keeps the first snapshot for a source
+  minute, warning if a replay disagrees, so an interrupted write rolls back
+  instead of leaving a partial minute.
+- Model input checks stop the fit on fewer than 104 weeks, missing or
+  unordered Mondays, non-finite or negative amounts, non-integer subscriber
+  counts, cancellations above the opening cohort, a ledger balance mismatch, a
+  channel with no historical spend, or a rank-deficient design.
+- Warehouse publishing stages audience rows, merges on station and time keys,
+  replaces only the chosen scenario's 13 evaluation weeks inside a transaction,
+  verifies the loaded row count, and rolls back on any failure. Initial table
+  creation may persist. The dashboard stops with a clear message if no audience
+  snapshot has been collected yet.
+
+## Error analysis and limitations
+
+- On the synthetic holdout the model missed by 17.15 starts per week on average
+  (MAE), against 33.85 for a trend and annual seasonality baseline, with RMSE
+  19.54 and mean bias -5.87, so predictions ran low on average. The largest
+  miss was a +31.70 overestimate on 27 October 2025. The simulation has no
+  promotion log, so that miss cannot be attributed to a specific event; in real
+  data, investigate unusual campaigns and missing promotions first.
+- The result is exploratory. A single validation window first chose zero
+  carryover; after inspecting that result, validation was expanded to three
+  expanding 13-week windows, which selected decay 0.3 against a simulated 0.35,
+  and the same final 13 weeks were evaluated twice during development. Fresh
+  weeks are needed for independent confirmation.
+- The generator and the estimator share a response family (geometric adstock
+  with log saturation), so holdout performance is optimistic relative to real
+  media data. Channel effects are fitted contributions relative to zero stock;
+  correlated campaigns, omitted variables and targeting can distort them, and
+  the condition number (18.39 on the demo) should be reviewed for
+  near-collinearity. Validate incremental return with randomised tests before
+  reallocating spend.
+- Audience counts can include multiple connections per person, the HTTP Date
+  check catches some stale responses but cannot verify upstream measurement
+  time, and a single snapshot says nothing about listening duration or churn.
+- Snowflake execution and Omni rendering require tenant access and have only
+  been checked as templates and mocked rollback, not against a live warehouse.
+
+## Run and test
+
+Follow "Run locally" above. In short:
+
+```sh
+python -m pip install -r requirements.txt
+python -m pytest -q
+python audience.py
+python model.py
+python dashboard.py
+```
+
+`python audience.py` performs the live SomaFM retrieval; `python model.py`
+regenerates the synthetic demo reports unless given a private CSV. The tests
+cover malformed feeds, bounded retries, snapshot immutability, ledger checks,
+model leakage (changing the last week does not change its own prediction) and
+mocked warehouse rollback, using tiny in-memory fixtures only. Continuous
+integration runs the tests, regenerates the demo model and checks the report
+outputs; it does not call the live feed or a warehouse.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE). SomaFM listener counts remain subject to the
+SomaFM feed terms.

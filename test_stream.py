@@ -50,3 +50,9 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):
             publish.publish(cur, [("date", "radio", 2)], [[1]], "demo")
         cur.execute.assert_called_with("ROLLBACK")
+
+    def test_valid_feed_parses_counts(self):
+        payload = {"channels": [{"id": "groovesalad", "listeners": "1644"},
+                                {"id": "drone-zone_1", "listeners": 0}]}
+        self.assertEqual(audience.parse(payload),
+                         {"groovesalad": 1644, "drone-zone_1": 0})
